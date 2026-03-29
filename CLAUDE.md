@@ -7,7 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 all output should use tradition chinese
 
 ## Editing
-everytime you editiing or answering question are using planning-with-files skills
+
+everytime you editiing or answering question are using planning-with-files and superpower skills discuss with me untill i confirm the plan and allow you to edit
 
 ## Setup
 
