@@ -9,6 +9,7 @@ wheels/
 # Virtual environments
 .venv
 
+.env
 .claude
 
 # music formats
@@ -23,3 +24,4 @@ wheels/
 *.txt
 *.md
 !README.md
+!CLAUDE.md
