@@ -1,0 +1,25 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+.claude
+
+# music formats
+*.ogg
+*.flac
+*.opus
+*.aac
+*.mp3
+*.wav
+*.m4a
+
+*.txt
+*.md
+!README.md

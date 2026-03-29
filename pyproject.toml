@@ -1,0 +1,10 @@
+[project]
+name = "my-locking-music"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "beets>=2.8.0",
+    "pyacoustid>=1.3.0",
+]
