@@ -11,6 +11,7 @@ AcoustID API key 設定方式（任一）：
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -19,16 +20,16 @@ import shutil
 import time
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from dotenv import load_dotenv
 
 from fingerprint import AcoustIDClient
 
-from mutagen.flac import FLAC
+from mutagen.flac import FLAC, Picture
 from mutagen.mp3 import MP3
-from mutagen.id3 import ID3, TIT2, TPE1, TDRC, ID3NoHeaderError
-from mutagen.mp4 import MP4
+from mutagen.id3 import ID3, TIT2, TPE1, TDRC, APIC, ID3NoHeaderError
+from mutagen.mp4 import MP4, MP4Cover
 from mutagen.oggvorbis import OggVorbis
 from mutagen.oggopus import OggOpus
 from mutagen.wave import WAVE
@@ -39,9 +40,10 @@ load_dotenv()  # 從 .env 檔載入環境變數
 class RecordingInfo:
     """查詢結果"""
     title: str
-    artist: str                  # 可能是 "A & B" 格式
-    original_year: str | None    # 原始發行年份，e.g. "1984"，找不到為 None
-    source: str = "text"         # "text" 或 "fingerprint"
+    artist: str                   # 可能是 "A & B" 格式
+    original_year: str | None     # 原始發行年份，e.g. "1984"，找不到為 None
+    source: str = "text"          # "text" 或 "fingerprint"
+    release_mbid: str | None = field(default=None)  # 供 Cover Art Archive 查詢
 
 
 class MusicBrainz:
@@ -102,12 +104,13 @@ class MusicBrainz:
         if not artist:
             return None
 
-        year = self._extract_original_year(recording)
+        year, release_mbid = self._extract_release_info(recording)
         return RecordingInfo(
             title=recording.get("title", title),
             artist=artist,
             original_year=year,
             source="text",
+            release_mbid=release_mbid,
         )
 
     def fingerprint_lookup(self, file_path: str) -> RecordingInfo | None:
@@ -176,7 +179,8 @@ class MusicBrainz:
                 info = self.fingerprint_lookup(str(path))
 
             if info:
-                self.write_tags(str(path), info)
+                cover_data = self._fetch_cover_bytes(info.release_mbid) if info.release_mbid else None
+                self.write_tags(str(path), info, cover_data)
                 stem = self._build_stem(info.artist, title, info.original_year)
                 new_path = path.parent / f"{stem}{path.suffix}"
                 if new_path != path:
@@ -201,9 +205,10 @@ class MusicBrainz:
         if not artist:
             return None
 
-        year = self._extract_original_year(data)
+        year, release_mbid = self._extract_release_info(data)
         title = data.get("title", mb_id)
-        return RecordingInfo(title=title, artist=artist, original_year=year, source="fingerprint")
+        return RecordingInfo(title=title, artist=artist, original_year=year, source="fingerprint",
+                             release_mbid=release_mbid)
 
     # ------------------------------------------------------------------
     # MusicBrainz HTTP helper
@@ -245,23 +250,43 @@ class MusicBrainz:
         return " & ".join(parts) if parts else None
 
     @staticmethod
-    def _extract_original_year(recording: dict) -> str | None:
+    def _extract_release_info(recording: dict) -> tuple[str | None, str | None]:
+        """從 recording 的 releases 中找出最早年份與對應的 release MBID。"""
         releases = recording.get("releases", [])
         if not releases:
-            return None
-        years: list[str] = []
+            return None, None
+        best_year: str | None = None
+        best_mbid: str | None = None
         for release in releases:
             date: str = release.get("date", "")
             if date:
                 year = date[:4]
                 if year.isdigit():
-                    years.append(year)
-        return min(years) if years else None
+                    if best_year is None or year < best_year:
+                        best_year = year
+                        best_mbid = release.get("id")
+        return best_year, best_mbid
+
+    # 保留舊方法供相容
+    @staticmethod
+    def _extract_original_year(recording: dict) -> str | None:
+        year, _ = MusicBrainz._extract_release_info(recording)
+        return year
+
+    def _fetch_cover_bytes(self, release_mbid: str) -> bytes | None:
+        """從 Cover Art Archive 取得封面圖片 bytes；找不到或失敗回傳 None。"""
+        url = f"https://coverartarchive.org/release/{release_mbid}/front"
+        req = urllib.request.Request(url, headers={"User-Agent": self._user_agent})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                return resp.read()
+        except Exception:
+            return None
 
     @staticmethod
-    def write_tags(file_path: str, info: RecordingInfo) -> None:
+    def write_tags(file_path: str, info: RecordingInfo, cover_data: bytes | None = None) -> None:
         """
-        將 RecordingInfo 的 title / artist / year 寫入音訊檔案的 tag。
+        將 RecordingInfo 的 title / artist / year 與封面圖片寫入音訊檔案。
         支援 FLAC、Opus、OGG、MP3、WAV、M4A/AAC。
         寫入失敗時只印出警告，不中斷呼叫流程。
         """
@@ -273,22 +298,31 @@ class MusicBrainz:
                 audio["artist"] = info.artist
                 if info.original_year:
                     audio["date"] = info.original_year
+                if cover_data:
+                    pic = Picture()
+                    pic.type = 3  # Front cover
+                    pic.mime = "image/jpeg"
+                    pic.desc = "Cover"
+                    pic.data = cover_data
+                    audio.clear_pictures()
+                    audio.add_picture(pic)
                 audio.save()
 
-            elif ext == ".opus":
-                audio = OggOpus(file_path)
+            elif ext in {".opus", ".ogg"}:
+                audio = OggOpus(file_path) if ext == ".opus" else OggVorbis(file_path)
                 audio["title"] = info.title
                 audio["artist"] = info.artist
                 if info.original_year:
                     audio["date"] = info.original_year
-                audio.save()
-
-            elif ext == ".ogg":
-                audio = OggVorbis(file_path)
-                audio["title"] = info.title
-                audio["artist"] = info.artist
-                if info.original_year:
-                    audio["date"] = info.original_year
+                if cover_data:
+                    pic = Picture()
+                    pic.type = 3
+                    pic.mime = "image/jpeg"
+                    pic.desc = "Cover"
+                    pic.data = cover_data
+                    audio["metadata_block_picture"] = [
+                        base64.b64encode(pic.write()).decode("ascii")
+                    ]
                 audio.save()
 
             elif ext in {".mp3"}:
@@ -300,6 +334,9 @@ class MusicBrainz:
                 tags.add(TPE1(encoding=3, text=info.artist))
                 if info.original_year:
                     tags.add(TDRC(encoding=3, text=info.original_year))
+                if cover_data:
+                    tags.add(APIC(encoding=3, mime="image/jpeg", type=3,
+                                  desc="Cover", data=cover_data))
                 tags.save(file_path)
 
             elif ext == ".wav":
@@ -310,6 +347,9 @@ class MusicBrainz:
                 audio.tags.add(TPE1(encoding=3, text=info.artist))  # type: ignore[union-attr]
                 if info.original_year:
                     audio.tags.add(TDRC(encoding=3, text=info.original_year))  # type: ignore[union-attr]
+                if cover_data:
+                    audio.tags.add(APIC(encoding=3, mime="image/jpeg", type=3,  # type: ignore[union-attr]
+                                        desc="Cover", data=cover_data))
                 audio.save()
 
             elif ext in {".m4a", ".aac"}:
@@ -318,6 +358,8 @@ class MusicBrainz:
                 audio["\xa9ART"] = info.artist
                 if info.original_year:
                     audio["\xa9day"] = info.original_year
+                if cover_data:
+                    audio["covr"] = [MP4Cover(cover_data, imageformat=MP4Cover.FORMAT_JPEG)]
                 audio.save()
 
             else:
