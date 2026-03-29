@@ -58,6 +58,8 @@ export ACOUSTID_API_KEY=your_key_here
 ```bash
 uv run python script/download_music.py "<YouTube Music 歌單 URL>"
 uv run python script/download_music.py "<URL>" 140   # 指定格式
+uv run python script/download_music.py --metadata-only   # 略過下載，只補全 metadata
+uv run python script/download_music.py -h               # 查看所有參數
 ```
 
 下載完成後，音訊檔會存放在 `download_music/` 目錄，命名格式為：
@@ -70,22 +72,19 @@ uv run python script/download_music.py "<URL>" 140   # 指定格式
 
 ### 2. 補全缺少歌手的檔案
 
-下載結束後會自動執行，也可以單獨呼叫：
+下載結束後會自動執行，也可以單獨用 `--metadata-only` 觸發：
 
-```python
-from script.musicbrainz import MusicBrainz
-
-mb = MusicBrainz()
-mb.fix_missing_artists("download_music")
+```bash
+uv run python script/download_music.py --metadata-only
 ```
 
 **補全策略（兩段式 fallback）：**
 
 ```
 文字搜尋（歌名 → MusicBrainz）
-  → 成功：重新命名
+  → 成功：寫入 tag + 重新命名
   → 失敗：聲波指紋（fpcalc + AcoustID → MusicBrainz）
-             → 成功：重新命名
+             → 成功：寫入 tag + 重新命名
              → 失敗：略過，保留 NA 前綴
 ```
 
@@ -95,6 +94,10 @@ mb.fix_missing_artists("download_music")
 藝術家 - 歌名 (發行年份).副檔名
 藝術家 A & 藝術家 B - 歌名.副檔名   # 合作曲
 ```
+
+同時會將 `title`、`artist`、`date` 寫入音訊檔案的 tag（FLAC/Opus/OGG → Vorbis comments；MP3/WAV → ID3；M4A/AAC → iTunes atoms）。
+
+若補全後與已存在的同內容舊檔重複（例如 `藝術家 - 歌名.opus` vs `藝術家 - 歌名 (2020).opus`），會自動以 SHA-256 比對並刪除舊檔。
 
 ### 3. 驗證 MusicBrainz 模組
 
@@ -135,9 +138,11 @@ yt-dlp --cookies-from-browser safari --cookies ~/yt-cookies.txt \
 ```
 my-locking-music/
 ├── script/
-│   ├── download_music.py   # 下載入口
-│   └── musicbrainz.py      # MusicBrainz + AcoustID client
-├── opus2flac.sh            # opus 轉 flac 工具腳本
+│   ├── download_music.py   # 下載入口（argparse，支援 --metadata-only）
+│   ├── musicbrainz.py      # MusicBrainz API client（文字搜尋 + tag 寫入 + 去重）
+│   ├── fingerprint.py      # AcoustIDClient（fpcalc + AcoustID API，獨立模組）
+│   ├── opus2flac.sh        # opus 轉 flac 工具腳本
+│   └── rename.sh           # 移除檔名中的 YouTube ID 括號
 ├── pyproject.toml
 └── download_music/         # 下載結果（git 忽略）
 ```
