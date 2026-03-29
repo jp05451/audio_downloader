@@ -7,7 +7,7 @@ yt_download.py
 需求：yt-dlp, jq, ffmpeg
 """
 
-import sys
+import argparse
 import subprocess
 import shutil
 from multiprocessing import cpu_count
@@ -27,6 +27,34 @@ BROWSER_COOKIES = "safari"      # 改成 chrome / firefox 等
 COOKIES_FILE: str | None = "cookies.txt"   # 例如 os.path.expanduser("~/yt-cookies.txt")
 # ============================
 
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="download_music",
+        description="從 YouTube Music 下載播放清單並補全 metadata",
+    )
+    parser.add_argument(
+        "url",
+        nargs="?",
+        help="YouTube Music 播放清單 URL（使用 --metadata-only 時可省略）",
+    )
+    parser.add_argument(
+        "format",
+        nargs="?",
+        default=DEFAULT_FORMAT,
+        help=f"yt-dlp 音訊格式 ID，預設 {DEFAULT_FORMAT}（例如 140）",
+    )
+    parser.add_argument(
+        "--metadata-only", "-m",
+        action="store_true",
+        help=f"略過下載，只對 {OUTPUT_FOLDER} 中的 'NA - *' 檔案執行 MusicBrainz/AcoustID 查詢",
+    )
+    parser.add_argument(
+        "-d","--directory",
+        default=OUTPUT_FOLDER,
+        help=f"下載資料夾，預設 {OUTPUT_FOLDER}"
+    )
+    return parser.parse_args()
 
 def check_dependencies():
     missing = []
@@ -113,17 +141,20 @@ def download_all(urls: list[str], fmt: str):
     print("\n✅ 全部下載完成")
 
 
+
+
+
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("用法：python yt_download.py <URL> [format]")
-        print("範例：python yt_download.py \"https://music.youtube.com/...\" bestaudio")
-        print("      python yt_download.py \"https://music.youtube.com/...\" 140")
-        sys.exit(0)
+    args = parse_args()
 
-    url = sys.argv[1]
-    fmt = sys.argv[2] if len(sys.argv) > 2 else DEFAULT_FORMAT
-
-    check_dependencies()
-    urls = fetch_urls(url)
-    download_all(urls, fmt)
-    MusicBrainz().fix_missing_artists(OUTPUT_FOLDER)
+    if args.metadata_only:
+        MusicBrainz().fix_missing_artists(args.directory)
+    else:
+        if not args.url:
+            import sys
+            print("錯誤：缺少 URL。若只補全 metadata 請加上 --metadata-only")
+            sys.exit(1)
+        check_dependencies()
+        urls = fetch_urls(args.url)
+        download_all(urls, args.format)
+        MusicBrainz().fix_missing_artists(OUTPUT_FOLDER)
