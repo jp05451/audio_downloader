@@ -12,19 +12,33 @@ import subprocess
 import shutil
 from multiprocessing import cpu_count
 import os
-
+from platform import system
+import sys
 from musicbrainz import MusicBrainz
 
 # ========== 設定區 ==========
 OUTPUT_FOLDER = "download_music"  # 下載的音樂會放在這個資料夾裡
 DEFAULT_FORMAT = "bestaudio"
-PARALLEL_DOWNLOADS = 4          # 同時下載幾首
-OUTPUT_TEMPLATE = os.path.join(OUTPUT_FOLDER, "%(artist)s - %(title)s.%(ext)s")  # yt-dlp 的輸出模板
-BROWSER_COOKIES = "safari"      # 改成 chrome / firefox 等
+PARALLEL_DOWNLOADS = 4  # 同時下載幾首
+OUTPUT_TEMPLATE = os.path.join(
+    OUTPUT_FOLDER, "%(artist)s - %(title)s.%(ext)s"
+)  # yt-dlp 的輸出模板
+OS_TYPE = system()  # "Darwin" (macOS), "Linux", "Windows"
+if OS_TYPE == "Windows":
+    BROWSER_COOKIES = "edge"  # Windows 只能用 chrome cookies
+elif OS_TYPE == "Darwin":
+    BROWSER_COOKIES = (
+        "safari"  # macOS 預設用 Safari cookies，若有問題可改成 chrome / firefox
+    )
+elif OS_TYPE == "Linux":
+    BROWSER_COOKIES = "firefox"
+else:
+    BROWSER_COOKIES = "chrome"  # 其他系統預設用 Chrome cookies
+
 # 若從 Python subprocess 無法讀 Safari cookies（macOS TCC 限制），
 # 先在 Terminal 跑：yt-dlp --cookies-from-browser safari --cookies ~/yt-cookies.txt --flat-playlist -j "anyURL" > /dev/null
 # 然後把 COOKIES_FILE 設成該路徑，BROWSER_COOKIES 就不會被使用。
-COOKIES_FILE: str | None = "cookies.txt"   # 例如 os.path.expanduser("~/yt-cookies.txt")
+COOKIES_FILE: str | None = "cookies.txt"  # 例如 os.path.expanduser("~/yt-cookies.txt")
 # ============================
 
 
@@ -45,16 +59,19 @@ def parse_args() -> argparse.Namespace:
         help=f"yt-dlp 音訊格式 ID，預設 {DEFAULT_FORMAT}（例如 140）",
     )
     parser.add_argument(
-        "--metadata-only", "-m",
+        "--metadata-only",
+        "-m",
         action="store_true",
         help=f"略過下載，只對 {OUTPUT_FOLDER} 中的 'NA - *' 檔案執行 MusicBrainz/AcoustID 查詢",
     )
     parser.add_argument(
-        "-d","--directory",
+        "-d",
+        "--directory",
         default=OUTPUT_FOLDER,
-        help=f"下載資料夾，預設 {OUTPUT_FOLDER}"
+        help=f"下載資料夾，預設 {OUTPUT_FOLDER}",
     )
     return parser.parse_args()
+
 
 def check_dependencies():
     missing = []
@@ -78,12 +95,7 @@ def fetch_urls(playlist_url: str) -> list[str]:
     """用 yt-dlp --flat-playlist 抓所有影片 URL"""
     print("📋 正在抓取歌單 URL 清單...")
 
-    cmd = [
-        "yt-dlp",
-        "--flat-playlist", "-j",
-        *cookies_args(),
-        playlist_url
-    ]
+    cmd = ["yt-dlp", "--flat-playlist", "-j", *cookies_args(), playlist_url]
 
     result = subprocess.run(cmd, capture_output=True, text=True)
 
@@ -94,10 +106,7 @@ def fetch_urls(playlist_url: str) -> list[str]:
     # 用 jq 解析每行 JSON 取出 url
     jq_cmd = ["jq", "-r", ".url"]
     jq_result = subprocess.run(
-        jq_cmd,
-        input=result.stdout,
-        capture_output=True,
-        text=True
+        jq_cmd, input=result.stdout, capture_output=True, text=True
     )
 
     urls = [u.strip() for u in jq_result.stdout.splitlines() if u.strip()]
@@ -109,12 +118,15 @@ def download_one(url: str, fmt: str):
     """下載單一 URL"""
     cmd = [
         "yt-dlp",
-        "-f", fmt,
+        "-f",
+        fmt,
         "-x",
-        "--concurrent-fragments", str(cpu_count()),
+        "--concurrent-fragments",
+        str(cpu_count()),
         *cookies_args(),
-        "--output", OUTPUT_TEMPLATE,
-        url
+        "--output",
+        OUTPUT_TEMPLATE,
+        url,
     ]
     subprocess.run(cmd)
 
@@ -127,21 +139,25 @@ def download_all(urls: list[str], fmt: str):
     url_input = "\n".join(urls)
 
     xargs_cmd = [
-        "xargs", "-P", str(PARALLEL_DOWNLOADS), "-I", "{}",
+        "xargs",
+        "-P",
+        str(PARALLEL_DOWNLOADS),
+        "-I",
+        "{}",
         "yt-dlp",
-        "-f", fmt,
+        "-f",
+        fmt,
         "-x",
-        "--concurrent-fragments", str(cpu_count()),
+        "--concurrent-fragments",
+        str(cpu_count()),
         *cookies_args(),
-        "--output", OUTPUT_TEMPLATE,
-        "{}"
+        "--output",
+        OUTPUT_TEMPLATE,
+        "{}",
     ]
 
     subprocess.run(xargs_cmd, input=url_input, text=True)
     print("\n✅ 全部下載完成")
-
-
-
 
 
 if __name__ == "__main__":
@@ -151,7 +167,6 @@ if __name__ == "__main__":
         MusicBrainz().fix_missing_artists(args.directory)
     else:
         if not args.url:
-            import sys
             print("錯誤：缺少 URL。若只補全 metadata 請加上 --metadata-only")
             sys.exit(1)
         check_dependencies()
