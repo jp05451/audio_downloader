@@ -93,15 +93,25 @@ class AcoustIDClient:
         if elapsed < self.RATE_LIMIT:
             time.sleep(self.RATE_LIMIT - elapsed)
 
-        url = (
-            f"{self.API_BASE}/lookup"
-            f"?client={urllib.parse.quote(self._api_key)}"
-            f"&duration={duration}"
-            f"&fingerprint={urllib.parse.quote(fingerprint)}"
-            f"&meta=recordingids"
-            f"&format=json"
+        url = f"{self.API_BASE}/lookup"
+        body = urllib.parse.urlencode(
+            {
+                "client": self._api_key,
+                "duration": str(duration),
+                "fingerprint": fingerprint,
+                "meta": "recordingids",
+                "format": "json",
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={
+                "User-Agent": self._user_agent,
+                "Content-Type": "application/x-www-form-urlencoded",
+            },
+            method="POST",
         )
-        req = urllib.request.Request(url, headers={"User-Agent": self._user_agent})
         try:
             with urllib.request.urlopen(req, timeout=15) as resp:
                 data = json.loads(resp.read())
