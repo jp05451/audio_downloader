@@ -118,8 +118,8 @@ class MusicBrainz:
     def fingerprint_lookup(self, file_path: str) -> RecordingInfo | None:
         """
         聲波指紋查詢（委派給 AcoustIDClient）：
-        1. AcoustIDClient 執行 fpcalc + AcoustID API → MB recording UUID
-        2. 再用 UUID 查 MusicBrainz 取得 artist + year
+        1. AcoustIDClient 執行 fpcalc + AcoustID API → MB recording UUID 候選清單
+        2. 逐一查詢 MusicBrainz，取第一個可用結果
 
         需要：
           - fpcalc（brew install chromaprint）
@@ -128,12 +128,17 @@ class MusicBrainz:
         if not self._acoustid_api_key:
             print("[AcoustID] 未設定 API key，請設定環境變數 ACOUSTID_API_KEY")
             return None
-        mb_id = AcoustIDClient(self._acoustid_api_key, self._user_agent).get_mb_id(
+        mb_ids = AcoustIDClient(self._acoustid_api_key, self._user_agent).get_mb_ids(
             file_path
         )
-        if mb_id is None:
+        if not mb_ids:
             return None
-        return self._mb_recording_by_id(mb_id)
+
+        for mb_id in mb_ids:
+            info = self._mb_recording_by_id(mb_id)
+            if info is not None:
+                return info
+        return None
 
     def fix_missing_artists(
         self,
