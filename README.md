@@ -8,8 +8,23 @@
 
 ### 系統工具（必要）
 
+macOS
+
 ```bash
 brew install yt-dlp jq ffmpeg
+```
+
+Linux（若 apt 版本過舊，建議改用官方最新單檔）：
+
+```bash
+sudo apt remove yt-dlp
+
+sudo wget https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -O /usr/local/bin/yt-dlp
+sudo chmod a+rx /usr/local/bin/yt-dlp
+
+# 確保 PATH 含 /usr/local/bin
+echo 'export PATH="/usr/local/bin:$PATH"' >> ~/.bashrc
+source ~/.bashrc
 ```
 
 | 工具 | 用途 |
@@ -20,8 +35,21 @@ brew install yt-dlp jq ffmpeg
 
 ### 系統工具（指紋查詢用，選用）
 
+macOS
+
 ```bash
 brew install chromaprint
+```
+
+Ubuntu
+
+```bash
+sudo apt update
+sudo apt install -y libchromaprint-tools
+
+# 驗證
+which fpcalc
+fpcalc -version
 ```
 
 | 工具 | 用途 |
