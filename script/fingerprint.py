@@ -79,7 +79,10 @@ class AcoustIDClient:
                 print(f"[fpcalc] 錯誤：{result.stderr.strip()}")
                 return None
             data = json.loads(result.stdout)
-            return {"duration": int(data["duration"]), "fingerprint": data["fingerprint"]}
+            return {
+                "duration": int(data["duration"]),
+                "fingerprint": data["fingerprint"],
+            }
         except Exception as e:
             print(f"[fpcalc] 例外：{e}")
             return None
