@@ -1,24 +1,18 @@
-#!/bin/bash
-# opus_to_flac.sh
-# 用法：./opus_to_flac.sh /path/to/your/music
+#!/usr/bin/env bash
+set -euo pipefail
 
+# 相容舊用法：
+#   ./script/opus2flac.sh /path/in
+#   ./script/opus2flac.sh /path/in /path/out
 INPUT_DIR="${1:-.}"
-OUTPUT_DIR="${INPUT_DIR}/flac_output"
+OUTPUT_DIR="${2:-$INPUT_DIR/flac_output}"
+EXTRA_ARGS=("${@:3}")
 
-mkdir -p "$OUTPUT_DIR"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# 直接用 find -exec 避免 shell 檔名解析問題
-find "$INPUT_DIR" -maxdepth 1 -name "*.opus" -type f -exec bash -c '
-    for file; do
-        filename=$(basename "$file" .opus)
-        echo "Converting: $filename"
-        ffmpeg -i "$file" \
-               -c:a flac \
-               -compression_level 8 \
-               -map_metadata 0 \
-               "'"$OUTPUT_DIR"'/${filename}.flac" \
-               -loglevel warning
-    done
-' bash {} +
-
-echo "Done. Output: $OUTPUT_DIR"
+python3 "$SCRIPT_DIR/audio_convert.py" \
+    --input-dir "$INPUT_DIR" \
+    --output-dir "$OUTPUT_DIR" \
+    --from-format opus \
+    --to-format flac \
+    "${EXTRA_ARGS[@]}"
