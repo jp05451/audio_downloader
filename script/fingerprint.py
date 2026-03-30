@@ -17,6 +17,7 @@ import subprocess
 import time
 import urllib.parse
 import urllib.request
+import urllib.error
 
 
 class AcoustIDClient:
@@ -30,7 +31,7 @@ class AcoustIDClient:
     """
 
     API_BASE = "https://api.acoustid.org/v2"
-    RATE_LIMIT = 0.34  # 秒，AcoustID 規定每秒最多 3 次
+    RATE_LIMIT = 0.4  # 秒，AcoustID 規定每秒最多 3 次
 
     def __init__(
         self,
@@ -111,6 +112,18 @@ class AcoustIDClient:
             best = max(results, key=lambda r: r.get("score", 0))
             recordings = best.get("recordings", [])
             return recordings[0]["id"] if recordings else None
+        except urllib.error.HTTPError as e:
+            detail = ""
+            try:
+                detail = e.read().decode("utf-8", errors="replace").strip()
+            except Exception:
+                detail = ""
+            if detail:
+                print(f"[AcoustID] HTTP {e.code}：{detail[:300]}")
+            else:
+                print(f"[AcoustID] HTTP {e.code}：{e.reason}")
+            self._last_request = time.monotonic()
+            return None
         except Exception as e:
             print(f"[AcoustID] 請求失敗：{e}")
             self._last_request = time.monotonic()
