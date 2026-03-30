@@ -33,16 +33,18 @@ from mutagen.mp4 import MP4, MP4Cover
 from mutagen.oggvorbis import OggVorbis
 from mutagen.oggopus import OggOpus
 from mutagen.wave import WAVE
+
 load_dotenv()  # 從 .env 檔載入環境變數
 
 
 @dataclass
 class RecordingInfo:
     """查詢結果"""
+
     title: str
-    artist: str                   # 可能是 "A & B" 格式
-    original_year: str | None     # 原始發行年份，e.g. "1984"，找不到為 None
-    source: str = "text"          # "text" 或 "fingerprint"
+    artist: str  # 可能是 "A & B" 格式
+    original_year: str | None  # 原始發行年份，e.g. "1984"，找不到為 None
+    source: str = "text"  # "text" 或 "fingerprint"
     release_mbid: str | None = field(default=None)  # 供 Cover Art Archive 查詢
 
 
@@ -59,7 +61,7 @@ class MusicBrainz:
     """
 
     MB_API_BASE = "https://musicbrainz.org/ws/2"
-    MB_RATE_LIMIT = 1.0    # 秒，MusicBrainz 規定每秒最多 1 次
+    MB_RATE_LIMIT = 1.0  # 秒，MusicBrainz 規定每秒最多 1 次
 
     def __init__(
         self,
@@ -126,7 +128,9 @@ class MusicBrainz:
         if not self._acoustid_api_key:
             print("[AcoustID] 未設定 API key，請設定環境變數 ACOUSTID_API_KEY")
             return None
-        mb_id = AcoustIDClient(self._acoustid_api_key, self._user_agent).get_mb_id(file_path)
+        mb_id = AcoustIDClient(self._acoustid_api_key, self._user_agent).get_mb_id(
+            file_path
+        )
         if mb_id is None:
             return None
         return self._mb_recording_by_id(mb_id)
@@ -148,13 +152,16 @@ class MusicBrainz:
 
         搜尋 fallback：
           1. 文字搜尋（MusicBrainz）
-          2. 若失敗且 use_fingerprint=True → 聲波指紋（AcoustID）
+                    2. 若失敗，或找到但缺年份且 use_fingerprint=True → 聲波指紋（AcoustID）
         """
         audio_exts = {".mp3", ".flac", ".m4a", ".opus", ".ogg", ".wav", ".aac"}
+
+        # 檔名末尾有 " (YYYY)" 的視為已補全，略過不處理
         year_suffix = re.compile(r"\s+\(\d{4}\)$")
 
         candidates = [
-            p for p in Path(directory).iterdir()
+            p
+            for p in Path(directory).iterdir()
             if p.suffix.lower() in audio_exts and not year_suffix.search(p.stem)
         ]
 
@@ -174,12 +181,29 @@ class MusicBrainz:
             info = self.search_recording(title, artist_hint=artist_hint)
 
             # --- Fallback：指紋搜尋 ---
-            if info is None and use_fingerprint:
-                print("❌  →  指紋搜尋", end=" ... ", flush=True)
-                info = self.fingerprint_lookup(str(path))
+            if use_fingerprint and (info is None or info.original_year is None):
+                if info is None:
+                    print("❌  →  指紋搜尋", end=" ... ", flush=True)
+                else:
+                    print("⚠️  缺年份 → 指紋補齊", end=" ... ", flush=True)
+
+                fp_info = self.fingerprint_lookup(str(path))
+                if fp_info:
+                    if info is None:
+                        info = fp_info
+                    else:
+                        if fp_info.original_year and not info.original_year:
+                            info.original_year = fp_info.original_year
+                            info.source = "text+fingerprint"
+                        if fp_info.release_mbid and not info.release_mbid:
+                            info.release_mbid = fp_info.release_mbid
 
             if info:
-                cover_data = self._fetch_cover_bytes(info.release_mbid) if info.release_mbid else None
+                cover_data = (
+                    self._fetch_cover_bytes(info.release_mbid)
+                    if info.release_mbid
+                    else None
+                )
                 self.write_tags(str(path), info, cover_data)
                 stem = self._build_stem(info.artist, title, info.original_year)
                 new_path = path.parent / f"{stem}{path.suffix}"
@@ -207,8 +231,13 @@ class MusicBrainz:
 
         year, release_mbid = self._extract_release_info(data)
         title = data.get("title", mb_id)
-        return RecordingInfo(title=title, artist=artist, original_year=year, source="fingerprint",
-                             release_mbid=release_mbid)
+        return RecordingInfo(
+            title=title,
+            artist=artist,
+            original_year=year,
+            source="fingerprint",
+            release_mbid=release_mbid,
+        )
 
     # ------------------------------------------------------------------
     # MusicBrainz HTTP helper
@@ -284,7 +313,9 @@ class MusicBrainz:
             return None
 
     @staticmethod
-    def write_tags(file_path: str, info: RecordingInfo, cover_data: bytes | None = None) -> None:
+    def write_tags(
+        file_path: str, info: RecordingInfo, cover_data: bytes | None = None
+    ) -> None:
         """
         將 RecordingInfo 的 title / artist / year 與封面圖片寫入音訊檔案。
         支援 FLAC、Opus、OGG、MP3、WAV、M4A/AAC。
@@ -335,8 +366,15 @@ class MusicBrainz:
                 if info.original_year:
                     tags.add(TDRC(encoding=3, text=info.original_year))
                 if cover_data:
-                    tags.add(APIC(encoding=3, mime="image/jpeg", type=3,
-                                  desc="Cover", data=cover_data))
+                    tags.add(
+                        APIC(
+                            encoding=3,
+                            mime="image/jpeg",
+                            type=3,
+                            desc="Cover",
+                            data=cover_data,
+                        )
+                    )
                 tags.save(file_path)
 
             elif ext == ".wav":
@@ -348,8 +386,15 @@ class MusicBrainz:
                 if info.original_year:
                     audio.tags.add(TDRC(encoding=3, text=info.original_year))  # type: ignore[union-attr]
                 if cover_data:
-                    audio.tags.add(APIC(encoding=3, mime="image/jpeg", type=3,  # type: ignore[union-attr]
-                                        desc="Cover", data=cover_data))
+                    audio.tags.add(
+                        APIC(
+                            encoding=3,
+                            mime="image/jpeg",
+                            type=3,  # type: ignore[union-attr]
+                            desc="Cover",
+                            data=cover_data,
+                        )
+                    )
                 audio.save()
 
             elif ext in {".m4a", ".aac"}:
@@ -359,7 +404,9 @@ class MusicBrainz:
                 if info.original_year:
                     audio["\xa9day"] = info.original_year
                 if cover_data:
-                    audio["covr"] = [MP4Cover(cover_data, imageformat=MP4Cover.FORMAT_JPEG)]
+                    audio["covr"] = [
+                        MP4Cover(cover_data, imageformat=MP4Cover.FORMAT_JPEG)
+                    ]
                 audio.save()
 
             else:
@@ -445,19 +492,26 @@ if __name__ == "__main__":
     print("\n[2] 環境檢查...")
     has_fpcalc = bool(shutil.which("fpcalc"))
     has_key = bool(mb._acoustid_api_key)
-    print(f"    fpcalc  : {'✅ 已安裝' if has_fpcalc else '❌ 未安裝（brew install chromaprint）'}")
-    print(f"    API key : {'✅ 已設定' if has_key else '❌ 未設定（export ACOUSTID_API_KEY=...）'}")
+    print(
+        f"    fpcalc  : {'✅ 已安裝' if has_fpcalc else '❌ 未安裝（brew install chromaprint）'}"
+    )
+    print(
+        f"    API key : {'✅ 已設定' if has_key else '❌ 未設定（export ACOUSTID_API_KEY=...）'}"
+    )
 
     # --- 3. 指紋查詢提示 ---
     print("\n[3] 指紋查詢...")
     if has_fpcalc and has_key:
         import sys
+
         if len(sys.argv) > 1:
             fp_path = sys.argv[1]
             print(f"    測試檔案：{fp_path}")
             fp_info = mb.fingerprint_lookup(fp_path)
             if fp_info:
-                print(f"    ✅ 找到：{fp_info.artist} - {fp_info.title} ({fp_info.original_year})")
+                print(
+                    f"    ✅ 找到：{fp_info.artist} - {fp_info.title} ({fp_info.original_year})"
+                )
             else:
                 print("    ❌ 指紋查詢失敗")
         else:
