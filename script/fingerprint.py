@@ -51,13 +51,21 @@ class AcoustIDClient:
         對音訊檔案執行指紋查詢，回傳 MusicBrainz recording UUID。
         找不到或工具缺失時回傳 None。
         """
+        mb_ids = self.get_mb_ids(file_path)
+        return mb_ids[0] if mb_ids else None
+
+    def get_mb_ids(self, file_path: str) -> list[str]:
+        """
+        對音訊檔案執行指紋查詢，回傳候選 MusicBrainz recording UUID 清單（依分數排序）。
+        找不到或工具缺失時回傳空清單。
+        """
         if not shutil.which("fpcalc"):
             print("[AcoustID] 找不到 fpcalc，請執行：brew install chromaprint")
-            return None
+            return []
 
         fp_data = self._run_fpcalc(file_path)
         if fp_data is None:
-            return None
+            return []
 
         return self._lookup(fp_data["duration"], fp_data["fingerprint"])
 
@@ -87,8 +95,8 @@ class AcoustIDClient:
             print(f"[fpcalc] 例外：{e}")
             return None
 
-    def _lookup(self, duration: int, fingerprint: str) -> str | None:
-        """呼叫 AcoustID API，回傳 score 最高結果中第一個 MB recording UUID"""
+    def _lookup(self, duration: int, fingerprint: str) -> list[str]:
+        """呼叫 AcoustID API，回傳候選 MB recording UUID 清單（由高分到低分）。"""
         elapsed = time.monotonic() - self._last_request
         if elapsed < self.RATE_LIMIT:
             time.sleep(self.RATE_LIMIT - elapsed)
@@ -118,13 +126,22 @@ class AcoustIDClient:
             self._last_request = time.monotonic()
 
             if data.get("status") != "ok":
-                return None
+                return []
             results = data.get("results", [])
             if not results:
-                return None
-            best = max(results, key=lambda r: r.get("score", 0))
-            recordings = best.get("recordings", [])
-            return recordings[0]["id"] if recordings else None
+                return []
+
+            candidates: list[str] = []
+            seen: set[str] = set()
+            for result in sorted(
+                results, key=lambda r: r.get("score", 0), reverse=True
+            ):
+                for recording in result.get("recordings", []):
+                    rec_id = recording.get("id")
+                    if rec_id and rec_id not in seen:
+                        seen.add(rec_id)
+                        candidates.append(rec_id)
+            return candidates
         except urllib.error.HTTPError as e:
             detail = ""
             try:
@@ -136,8 +153,8 @@ class AcoustIDClient:
             else:
                 print(f"[AcoustID] HTTP {e.code}：{e.reason}")
             self._last_request = time.monotonic()
-            return None
+            return []
         except Exception as e:
             print(f"[AcoustID] 請求失敗：{e}")
             self._last_request = time.monotonic()
-            return None
+            return []
